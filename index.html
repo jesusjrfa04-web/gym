@@ -1,0 +1,1268 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PPLx2 Custom Tracker | Bitácora de Rendimiento</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        /*
+         * GUÍA GENERAL DEL SCRIPT (v2 Pulida)
+         * -----------------------------------
+         * 1) CONFIGURACIÓN: colores, días iniciales y claves de localStorage.
+         * 2) ESTADO: rutina activa, registros temporales, historial y biblioteca.
+         * 3) PERSISTENCIA + BACKUP: lectura/escritura en localStorage y exportar/importar JSON.
+         * 4) INTERFAZ: renderizado modular con progreso de sesión y badges de RIR/descanso.
+         * 5) ACCIONES: añadir, editar, reordenar, completar series y timer con alerta visual.
+         * 6) BIBLIOTECA E HISTORIAL: edición sin prompt() (modal propio), filtros y buscador.
+         *
+         * IMPORTANTE: localStorage guarda los datos en este navegador y perfil.
+         * Usa "Exportar copia" en la pestaña 6 Días o Historial para guardar un respaldo JSON.
+         */
+
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    colors: {
+                        darkbg: '#090a0f',
+                        cardbg: '#12151e',
+                        cardhover: '#1a1f2e',
+                        accent: '#10b981',
+                        accentglow: 'rgba(16, 185, 129, 0.25)'
+                    }
+                }
+            }
+        }
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #090a0f;
+            color: #f3f4f6;
+            overflow-x: hidden;
+        }
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #090a0f;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #1f2937;
+            border-radius: 3px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #374151;
+        }
+        .scrollbar-none::-webkit-scrollbar {
+            display: none;
+        }
+        .scrollbar-none {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        @keyframes toastIn {
+            from { opacity: 0; transform: translateY(10px) scale(0.98); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        .toast-enter {
+            animation: toastIn 0.22s ease-out forwards;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col pb-24 md:pb-12 bg-darkbg text-gray-100 selection:bg-emerald-500 selection:text-black">
+
+    <header class="sticky top-0 z-40 bg-darkbg/90 backdrop-blur-md border-b border-gray-800/90 px-4 py-3">
+        <div class="max-w-5xl mx-auto flex items-center justify-between gap-3">
+            <div class="flex items-center space-x-3 min-w-0">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-400 to-emerald-700 flex items-center justify-center font-extrabold text-black text-lg shadow-lg shadow-emerald-900/30 flex-shrink-0">
+                    6x
+                </div>
+                <div class="min-w-0">
+                    <h1 class="font-extrabold text-base md:text-lg tracking-tight flex items-center gap-2 truncate">
+                        PPL<span class="text-emerald-500">x2</span> Custom
+                        <span class="text-[10px] bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full font-medium flex-shrink-0">v2</span>
+                    </h1>
+                    <p class="text-xs text-gray-400 truncate" id="headerSubtitle">Foco: Piernas prioritario • 73.5 kg</p>
+                </div>
+            </div>
+
+            <!-- Rest Timer Desktop Widget -->
+            <div id="restTimerWidget" class="hidden sm:flex items-center space-x-2 bg-cardbg border border-gray-800 rounded-xl px-3 py-1.5 shadow-md">
+                <svg class="w-4 h-4 text-emerald-500 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                <span id="timerDisplay" class="font-mono text-sm font-bold text-gray-200 w-12 text-center">00:00</span>
+                <div class="flex items-center space-x-1 pl-1.5 border-l border-gray-800">
+                    <button onclick="startTimer(60)" class="text-[10px] bg-gray-800 hover:bg-gray-700 px-2 py-1 rounded-md text-gray-300 transition-colors">60s</button>
+                    <button onclick="startTimer(90)" class="text-[10px] bg-gray-800 hover:bg-gray-700 px-2 py-1 rounded-md text-gray-300 transition-colors">90s</button>
+                    <button onclick="startTimer(180)" class="text-[10px] bg-gray-800 hover:bg-gray-700 px-2 py-1 rounded-md text-gray-300 transition-colors">3m</button>
+                    <button onclick="resetTimer()" title="Parar temporizador" class="text-[11px] text-red-400 hover:text-red-300 px-1.5 py-0.5 rounded hover:bg-red-500/10 transition-colors">✕</button>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- Rest Timer Mobile Banner (fixed hidden/flex conflict) -->
+    <div id="mobileTimerBanner" class="fixed bottom-4 left-4 right-4 z-40 sm:hidden bg-cardbg/95 border border-emerald-500/40 rounded-2xl p-3 shadow-2xl backdrop-blur-md hidden items-center justify-between gap-2">
+        <div class="flex items-center space-x-3">
+            <div class="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center font-bold text-sm">⏱</div>
+            <div>
+                <div class="text-[10px] text-gray-400 uppercase tracking-wider font-semibold">Descanso</div>
+                <div id="mobileTimerDisplay" class="font-mono text-base font-bold text-emerald-400 leading-tight">00:00</div>
+            </div>
+        </div>
+        <div class="flex items-center space-x-1.5">
+            <button onclick="startTimer(60)" class="text-xs bg-gray-800 active:bg-gray-700 px-2.5 py-1.5 rounded-lg text-gray-200">60s</button>
+            <button onclick="startTimer(90)" class="text-xs bg-gray-800 active:bg-gray-700 px-2.5 py-1.5 rounded-lg text-gray-200">90s</button>
+            <button onclick="startTimer(180)" class="text-xs bg-gray-800 active:bg-gray-700 px-2.5 py-1.5 rounded-lg text-gray-200">3m</button>
+            <button onclick="resetTimer()" class="text-xs text-red-400 px-2 py-1.5 rounded-lg bg-red-500/10">✕</button>
+        </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <nav class="max-w-5xl mx-auto w-full px-4 pt-4">
+        <div class="grid grid-cols-3 gap-1.5 bg-cardbg p-1.5 rounded-2xl border border-gray-800/80 shadow-inner">
+            <button onclick="switchTab('workout')" id="tabBtn-workout" class="flex items-center justify-center space-x-1.5 py-2.5 px-1 rounded-xl text-xs md:text-sm font-semibold transition-all bg-emerald-500 text-black shadow-lg shadow-emerald-900/30">
+                <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"></path></svg>
+                <span class="truncate">Sesión</span>
+            </button>
+            <button onclick="switchTab('progress')" id="tabBtn-progress" class="flex items-center justify-center space-x-1.5 py-2.5 px-1 rounded-xl text-xs md:text-sm font-semibold transition-all text-gray-400 hover:text-gray-200 hover:bg-gray-800/50">
+                <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>
+                <span class="truncate">Historial</span>
+            </button>
+            <button onclick="switchTab('library')" id="tabBtn-library" class="flex items-center justify-center space-x-1.5 py-2.5 px-1 rounded-xl text-xs md:text-sm font-semibold transition-all text-gray-400 hover:text-gray-200 hover:bg-gray-800/50">
+                <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"></path></svg>
+                <span class="truncate">Biblioteca</span>
+            </button>
+        </div>
+    </nav>
+
+    <main class="max-w-5xl mx-auto w-full px-4 py-6 flex-1">
+        
+        <!-- VIEW 1: WORKOUT ACTIVE SESSION -->
+        <section id="view-workout" class="space-y-5">
+            <!-- Day Selector Pills -->
+            <div class="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none" id="dayPillsContainer"></div>
+
+            <!-- Active Day Info & Progress Banner -->
+            <div class="bg-cardbg border border-gray-800 rounded-2xl p-4 md:p-5 space-y-4 shadow-lg">
+                <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div class="min-w-0">
+                        <div class="flex items-center space-x-2 flex-wrap gap-y-1">
+                            <span id="activeDayBadge" class="text-[10px] font-bold uppercase tracking-wider bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2.5 py-1 rounded-full">Día 1</span>
+                            <h2 id="activeDayTitle" class="text-lg md:text-xl font-extrabold tracking-tight">Empuje A</h2>
+                        </div>
+                        <p id="activeDayDesc" class="text-xs text-gray-400 mt-1">Pecho, Hombro y Tríceps</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button onclick="startTimer(90)" class="sm:hidden bg-gray-800 hover:bg-gray-700 text-emerald-400 font-semibold text-xs px-3 py-2.5 rounded-xl border border-gray-700 transition-all flex items-center gap-1.5">
+                            <span>⏱</span><span>Timer</span>
+                        </button>
+                        <button onclick="markSessionCompleted()" class="bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs px-4 py-2.5 rounded-xl shadow-lg shadow-emerald-900/30 transition-all flex items-center space-x-1.5">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
+                            <span>Finalizar Sesión</span>
+                        </button>
+                        <button onclick="resetCurrentDayData()" class="bg-gray-800 hover:bg-gray-700 text-gray-300 font-semibold text-xs px-3 py-2.5 rounded-xl border border-gray-700 transition-all">
+                            Reset Día
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Session Metrics & Progress Bar -->
+                <div class="space-y-2 pt-3 border-t border-gray-800/80">
+                    <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div class="flex items-center gap-4">
+                            <div>
+                                <span class="text-gray-500">Series:</span>
+                                <span id="sessionSetsStat" class="font-mono font-bold text-emerald-400 ml-1">0/0</span>
+                            </div>
+                            <div>
+                                <span class="text-gray-500">Volumen:</span>
+                                <span id="sessionVolumeStat" class="font-mono font-bold text-gray-200 ml-1">0 kg</span>
+                            </div>
+                        </div>
+                        <span id="sessionPercentStat" class="font-mono font-bold text-emerald-400">0%</span>
+                    </div>
+                    <div class="w-full h-2 bg-gray-900 rounded-full overflow-hidden border border-gray-800/80">
+                        <div id="sessionProgressBar" class="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 rounded-full transition-all duration-300" style="width: 0%"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Exercises List -->
+            <div id="exerciseListContainer" class="space-y-4"></div>
+        </section>
+
+        <!-- VIEW 3: HISTORY -->
+        <section id="view-progress" class="hidden space-y-5">
+            <div class="bg-cardbg border border-gray-800 rounded-2xl p-5 space-y-4 shadow-lg">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                        <h3 class="text-base font-bold text-gray-100">Historial de sesiones</h3>
+                        <p class="text-xs text-gray-400 mt-0.5" id="historySummarySubtitle">0 sesiones guardadas</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                        <button onclick="exportBackupJSON()" class="text-xs font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-lg hover:bg-emerald-500/20 transition-colors">
+                            Exportar JSON
+                        </button>
+                        <button onclick="triggerImportBackup()" class="text-xs font-semibold text-gray-200 bg-gray-800 border border-gray-700 px-3 py-1.5 rounded-lg hover:bg-gray-700 transition-colors">
+                            Importar JSON
+                        </button>
+                        <input id="importBackupInput" type="file" accept=".json,application/json" onchange="handleImportBackup(event)" class="hidden">
+                        <button onclick="clearAllData()" class="text-xs text-red-400 hover:text-red-300 font-medium px-2.5 py-1.5 rounded-lg hover:bg-red-500/10 transition-colors">
+                            Borrar historial
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Search & Day Filter -->
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-gray-800/80">
+                    <input id="historySearchInput" type="text" placeholder="Buscar por ejercicio o título..."
+                        oninput="renderProgressStats()"
+                        class="sm:col-span-2 bg-darkbg border border-gray-800 rounded-xl px-3 py-2 text-xs text-gray-100 focus:outline-none focus:border-emerald-500">
+                    <select id="historyDayFilter" onchange="renderProgressStats()"
+                        class="bg-darkbg border border-gray-800 rounded-xl px-3 py-2 text-xs text-gray-200 focus:outline-none focus:border-emerald-500">
+                        <option value="all">Todos los días</option>
+                        <option value="1">Día 1</option>
+                        <option value="2">Día 2</option>
+                        <option value="3">Día 3</option>
+                        <option value="4">Día 4</option>
+                        <option value="5">Día 5</option>
+                        <option value="6">Día 6</option>
+                    </select>
+                </div>
+
+                <div id="historyLogContainer" class="space-y-3 text-xs pt-1"></div>
+            </div>
+        </section>
+
+        <!-- VIEW 4: EXERCISE LIBRARY -->
+        <section id="view-library" class="hidden space-y-5">
+            <div class="bg-cardbg border border-gray-800 rounded-2xl p-5 space-y-4 shadow-lg">
+                <div>
+                    <h3 class="text-base font-bold text-gray-100">Biblioteca de ejercicios</h3>
+                    <p class="text-xs text-gray-400 mt-1">Guarda tus ejercicios habituales y su peso de referencia para consultarlos rápidamente.</p>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    <input id="libraryExerciseName" type="text" placeholder="Nombre del ejercicio"
+                        class="bg-darkbg border border-gray-800 rounded-xl px-3 py-2.5 text-sm text-gray-100 focus:outline-none focus:border-emerald-500">
+                    <input id="libraryExerciseWeight" type="number" min="0" step="0.5" placeholder="Peso habitual (kg)"
+                        class="bg-darkbg border border-gray-800 rounded-xl px-3 py-2.5 text-sm text-gray-100 focus:outline-none focus:border-emerald-500">
+                    <select id="libraryExerciseDay"
+                        class="bg-darkbg border border-gray-800 rounded-xl px-3 py-2.5 text-sm text-gray-200 focus:outline-none focus:border-emerald-500">
+                        <option value="">Sin día</option>
+                        <option value="1">Día 1</option>
+                        <option value="2">Día 2</option>
+                        <option value="3">Día 3</option>
+                        <option value="4">Día 4</option>
+                        <option value="5">Día 5</option>
+                        <option value="6">Día 6</option>
+                    </select>
+                    <button onclick="addLibraryExercise()" class="bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-sm rounded-xl px-4 py-2.5 transition-colors">
+                        ＋ Guardar ejercicio
+                    </button>
+                </div>
+
+                <!-- Search & Day Filter (similar to History) -->
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-3 border-t border-gray-800/80">
+                    <input id="librarySearchInput" type="text" placeholder="Buscar ejercicio en la biblioteca..."
+                        oninput="renderExerciseLibrary()"
+                        class="sm:col-span-2 bg-darkbg border border-gray-800 rounded-xl px-3 py-2 text-xs text-gray-100 focus:outline-none focus:border-emerald-500">
+                    <select id="libraryDayFilter" onchange="renderExerciseLibrary()"
+                        class="bg-darkbg border border-gray-800 rounded-xl px-3 py-2 text-xs text-gray-200 focus:outline-none focus:border-emerald-500">
+                        <option value="all">Todos los días</option>
+                        <option value="1">Día 1</option>
+                        <option value="2">Día 2</option>
+                        <option value="3">Día 3</option>
+                        <option value="4">Día 4</option>
+                        <option value="5">Día 5</option>
+                        <option value="6">Día 6</option>
+                        <option value="none">Sin día</option>
+                    </select>
+                </div>
+            </div>
+            <div id="exerciseLibraryContainer" class="grid grid-cols-1 sm:grid-cols-2 gap-3"></div>
+        </section>
+
+    </main>
+
+    <!-- Custom Modal for Editing Library Weight (replaces native prompt) -->
+    <div id="editWeightModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+        <div class="bg-cardbg border border-gray-800 rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-4">
+            <div>
+                <h4 class="text-base font-bold text-gray-100">Editar peso de referencia</h4>
+                <p id="editWeightModalName" class="text-xs text-emerald-400 mt-0.5 truncate"></p>
+            </div>
+            <div>
+                <label class="text-[11px] text-gray-400 block mb-1.5">Peso habitual (kg)</label>
+                <input id="editWeightModalInput" type="number" min="0" step="0.5" placeholder="Ej. 80"
+                    class="w-full bg-darkbg border border-gray-700 rounded-xl px-3.5 py-2.5 text-sm font-mono text-gray-100 focus:outline-none focus:border-emerald-500">
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-1">
+                <button onclick="closeEditWeightModal()" class="text-xs font-semibold text-gray-300 bg-gray-800 hover:bg-gray-700 px-4 py-2 rounded-xl transition-colors">Cancelar</button>
+                <button onclick="saveEditWeightModal()" class="text-xs font-bold text-black bg-emerald-500 hover:bg-emerald-400 px-4 py-2 rounded-xl transition-colors">Guardar</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="toastContainer" class="fixed bottom-6 right-6 z-50 flex flex-col space-y-2 pointer-events-none"></div>
+
+    <script>
+        /* =========================================================
+           GYMBASE v2 - Código principal
+           Funciona sin servidor usando localStorage.
+           ========================================================= */
+
+        const DEFAULT_WORKOUT_PROGRAM = [
+            {
+                id: 'day-1', dayNumber: 1, title: 'Tirón A',
+                subtitle: 'Espalda & Bíceps',
+                focus: 'Anchitud dorsal, Deltoides posterior, Bíceps',
+                exercises: [
+                    { name: 'Jalon al pecho', sets: 4, reps: '8-10', rir: '1-2', rest: '3 min', note: 'Pronación ancha' },
+                    { name: 'Remo gironda', sets: 4, reps: '8-10', rir: '1-2', rest: '2 min', note: 'Retracción limpia' },
+                    { name: 'Remo en T', sets: 4, reps: '8-10', rir: '1-2', rest: '2 min', note: 'Grosor central' },
+                    { name: 'Pullover', sets: 3, reps: '12-15', rir: '1', rest: '90s', note: 'Brazos extendidos' },
+                    { name: 'Deltoides posterior (pájaro)', sets: 4, reps: '12-15', rir: '1', rest: '90s', note: 'Sin inercia' },
+                    { name: 'Curl biceps en barra', sets: 3, reps: '8-10', rir: '1-2', rest: '90s', note: 'Supinación estricta' },
+                    { name: 'Curl martillo mancuernas', sets: 3, reps: '10-12', rir: '0-1', rest: '60s', note: 'Braquial/antebrazo' }
+                ]
+            },
+            {
+                id: 'day-2', dayNumber: 2, title: 'Empuje A',
+                subtitle: 'Pecho, Hombro y Tríceps',
+                focus: 'Pecho, Deltoides medio/anterior, Tríceps',
+                exercises: [
+                    { name: 'Press inclinado barra', sets: 4, reps: '6-8', rir: '1-2', rest: '3 min', note: 'Control excéntrico' },
+                    { name: 'Press plano mancuerna', sets: 4, reps: '8-10', rir: '1-2', rest: '2 min', note: 'Rango completo' },
+                    { name: 'Cruces en polea', sets: 4, reps: '12-15', rir: '0-1', rest: '90s', note: 'Pico de contracción' },
+                    { name: 'Contractora', sets: 3, reps: '12-15', rir: '0-1', rest: '90s', note: 'Aislamiento esternal' },
+                    { name: 'Press militar sentado mancuernas', sets: 3, reps: '8-10', rir: '1-2', rest: '2 min', note: 'Deltoides anterior' },
+                    { name: 'Elevaciones laterales con mancuernas', sets: 3, reps: '12-15', rir: '1', rest: '90s', note: 'Tensión constante' },
+                    { name: 'Extension de triceps', sets: 3, reps: '10-12', rir: '0-1', rest: '90s', note: 'Polea alta barra recta/v' },
+                    { name: 'Extension unilateral con cuerda', sets: 3, reps: '10-12', rir: '1', rest: '60s', note: 'Aislamiento estricto' }
+                ]
+            },
+            {
+                id: 'day-3', dayNumber: 3, title: 'Pierna A',
+                subtitle: 'Foco Cuádriceps (original)',
+                focus: 'Cuádriceps, Aductores, Pantorrillas, Core',
+                exercises: [
+                    { name: 'Hack Squat (pausa de 1s abajo)', sets: 4, reps: '6-8', rir: '1-2', rest: '3 min', note: 'Pausa estricta' },
+                    { name: 'Prensa 45° (pies bajos, anchura cadera)', sets: 3, reps: '8-10', rir: '1-2', rest: '2.5 min', note: 'Énfasis cuádriceps' },
+                    { name: 'Extensiones de cuádriceps', sets: 3, reps: '12-15', rir: '0 (drop)', rest: '90s', note: 'Sostener 1s arriba' },
+                    { name: 'Aductores en máquina', sets: 3, reps: '12-15', rir: '1', rest: '90s', note: 'Control excéntrico' },
+                    { name: 'Elevación de pantorrillas de pie', sets: 4, reps: '10-12', rir: '1', rest: '90s', note: 'Rango completo' },
+                    { name: 'Crunch en polea (Core)', sets: 3, reps: '15-20', rir: '1', rest: '60s', note: 'Flexión torácica' }
+                ]
+            },
+            {
+                id: 'day-4', dayNumber: 4, title: 'Tirón B',
+                subtitle: 'Grosor de Espalda & Bíceps especialidad',
+                focus: 'Grosor dorsal, Espalda baja, Deltoides post, Bíceps',
+                exercises: [
+                    { name: 'Jalon al pecho agarre neutro', sets: 4, reps: '8-10', rir: '1-2', rest: '3 min', note: 'Neutro estrecho' },
+                    { name: 'Remo en barra (libre)', sets: 4, reps: '6-8', rir: '1-2', rest: '3 min', note: 'Torso paralelo' },
+                    { name: 'Remo mancuerna unilateral', sets: 4, reps: '8-10', rir: '1-2', rest: '2 min', note: 'Con apoyo en banco' },
+                    { name: 'Extension lumbar', sets: 3, reps: '12-15', rir: '1', rest: '90s', note: 'Erectores espinales' },
+                    { name: 'Deltoides posterior maquina', sets: 4, reps: '12-15', rir: '1', rest: '90s', note: 'Contracción focalizada' },
+                    { name: 'Curl de biceps barra Z (21)', sets: 3, reps: '21s', rir: '0', rest: '90s', note: '7 inferiores, 7 superiores, 7 completas' },
+                    { name: 'Curl predicador', sets: 3, reps: '10-12', rir: '0-1', rest: '90s', note: 'Banco scott estricto' }
+                ]
+            },
+            {
+                id: 'day-5', dayNumber: 5, title: 'Empuje B',
+                subtitle: 'Pecho secundario, Hombro & Brazos',
+                focus: 'Pecho, Hombro, Tríceps',
+                exercises: [
+                    { name: 'Press plano barra', sets: 4, reps: '6-8', rir: '1-2', rest: '3 min', note: 'Básico pesado' },
+                    { name: 'Press inclinado mancuerna', sets: 4, reps: '8-10', rir: '1-2', rest: '2 min', note: 'Clavicular' },
+                    { name: 'Press en maquina', sets: 4, reps: '10-12', rir: '0-1', rest: '90s', note: 'Convergente' },
+                    { name: 'Aperturas mancuerna', sets: 3, reps: '12-15', rir: '1', rest: '90s', note: 'Estiramiento bajo' },
+                    { name: 'Press militar barra/maquina', sets: 3, reps: '8-10', rir: '1-2', rest: '2 min', note: 'Hombro frontal' },
+                    { name: 'Elevaciones polea baja (por detras)', sets: 3, reps: '12-15', rir: '1', rest: '90s', note: 'Deltoides lateral cruzado' },
+                    { name: 'Press frances', sets: 3, reps: '8-10', rir: '0-1', rest: '90s', note: 'Barra Z' },
+                    { name: 'Extension de triceps tras nuca', sets: 3, reps: '10-12', rir: '1', rest: '90s', note: 'Cabeza larga' }
+                ]
+            },
+            {
+                id: 'day-6', dayNumber: 6, title: 'Pierna B',
+                subtitle: 'Cadena Posterior & Glúteo',
+                focus: 'Hip thrust, Isquios, Glúteo, Gemelos',
+                exercises: [
+                    { name: 'Hip thrust pesado', sets: 4, reps: '8-10', rir: '1-2', rest: '2.5 min', note: 'Pausa de 1s arriba' },
+                    { name: 'Sentadilla búlgara mancuerna', sets: 3, reps: '10/pierna', rir: '1-2', rest: '90s', note: 'Inclinación leve de torso' },
+                    { name: 'Curl femoral sentado/tumbado', sets: 4, reps: '10-12', rir: '0-1', rest: '90s', note: 'Control excéntrico' },
+                    { name: 'Peso muerto rumano', sets: 3, reps: '8-10', rir: '1-2', rest: '3 min', note: 'Cadena posterior libre' },
+                    { name: 'Gemelos (pantorrillas) sentado', sets: 4, reps: '12-15', rir: '1', rest: '90s', note: 'Soleo hipertrofia' }
+                ]
+            }
+        ];
+
+        const ROUTINE_KEY = 'gymbase_routine_v3';
+        const LOGS_KEY = 'gymbase_logs_v2';
+        const HISTORY_KEY = 'gymbase_history_v2';
+        const LIBRARY_KEY = 'gymbase_exercise_library_v1';
+
+        function deepCopy(obj) {
+            return JSON.parse(JSON.stringify(obj));
+        }
+
+        function loadRoutine() {
+            try {
+                const saved = JSON.parse(localStorage.getItem(ROUTINE_KEY));
+                if (Array.isArray(saved) && saved.length === 6) return saved;
+            } catch (e) {}
+            const fresh = deepCopy(DEFAULT_WORKOUT_PROGRAM);
+            localStorage.setItem(ROUTINE_KEY, JSON.stringify(fresh));
+            return fresh;
+        }
+
+        let WORKOUT_PROGRAM = loadRoutine();
+        let activeDayId = WORKOUT_PROGRAM[0].id;
+        let workoutLogs = JSON.parse(localStorage.getItem(LOGS_KEY) || '{}');
+        let completedSessionsHistory = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+        let exerciseLibrary = JSON.parse(localStorage.getItem(LIBRARY_KEY) || '[]');
+        let editingLibraryId = null;
+        let timerInterval = null;
+        let timerSecondsLeft = 0;
+
+        window.addEventListener('DOMContentLoaded', () => {
+            renderDayPills();
+            renderActiveDayWorkout();
+            renderProgressStats();
+            renderExerciseLibrary();
+        });
+
+        function persistRoutine() {
+            localStorage.setItem(ROUTINE_KEY, JSON.stringify(WORKOUT_PROGRAM));
+        }
+
+        function escapeHtml(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        function parseRestSeconds(restText) {
+            if (!restText) return 90;
+            const text = String(restText).toLowerCase();
+            const num = parseFloat(text);
+            if (!Number.isFinite(num)) return 90;
+            if (text.includes('min')) return Math.round(num * 60);
+            return Math.round(num);
+        }
+
+        function switchTab(tabId) {
+            ['workout', 'progress', 'library'].forEach(t => {
+                const el = document.getElementById(`view-${t}`);
+                const btn = document.getElementById(`tabBtn-${t}`);
+                if (t === tabId) {
+                    el.classList.remove('hidden');
+                    btn.className = 'flex items-center justify-center space-x-1.5 py-2.5 px-1 rounded-xl text-xs md:text-sm font-semibold transition-all bg-emerald-500 text-black shadow-lg shadow-emerald-900/30';
+                } else {
+                    el.classList.add('hidden');
+                    btn.className = 'flex items-center justify-center space-x-1.5 py-2.5 px-1 rounded-xl text-xs md:text-sm font-semibold transition-all text-gray-400 hover:text-gray-200 hover:bg-gray-800/50';
+                }
+            });
+        }
+
+        function getActiveDay() {
+            return WORKOUT_PROGRAM.find(d => d.id === activeDayId) || WORKOUT_PROGRAM[0];
+        }
+
+        function renderDayPills() {
+            const container = document.getElementById('dayPillsContainer');
+            container.innerHTML = WORKOUT_PROGRAM.map(d => {
+                const isActive = d.id === activeDayId;
+                return `
+                    <button onclick="selectDay('${d.id}')" class="flex-shrink-0 px-4 py-2 rounded-xl text-xs font-bold transition-all border ${
+                        isActive ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/50 shadow-md shadow-emerald-900/20'
+                                 : 'bg-cardbg text-gray-400 border-gray-800 hover:bg-gray-800/60'
+                    }">
+                        <span class="text-[10px] opacity-75 mr-1">Día ${d.dayNumber}:</span> ${escapeHtml(d.title)}
+                    </button>`;
+            }).join('');
+        }
+
+        function selectDay(id) {
+            activeDayId = id;
+            renderDayPills();
+            renderActiveDayWorkout();
+        }
+
+        function updateSessionStats() {
+            const dayObj = getActiveDay();
+            let totalSets = 0;
+            let doneSets = 0;
+            let totalVolume = 0;
+
+            dayObj.exercises.forEach((ex, exIdx) => {
+                for (let s = 1; s <= ex.sets; s++) {
+                    totalSets++;
+                    const data = workoutLogs[`${activeDayId}_ex${exIdx}_set${s}`];
+                    if (data?.done) {
+                        doneSets++;
+                        const w = parseFloat(data.weight);
+                        const r = parseFloat(data.reps);
+                        if (Number.isFinite(w) && Number.isFinite(r) && w > 0 && r > 0) {
+                            totalVolume += w * r;
+                        }
+                    }
+                }
+            });
+
+            const pct = totalSets > 0 ? Math.round((doneSets / totalSets) * 100) : 0;
+            document.getElementById('sessionSetsStat').textContent = `${doneSets}/${totalSets}`;
+            document.getElementById('sessionVolumeStat').textContent = `${Math.round(totalVolume).toLocaleString('es-ES')} kg`;
+            document.getElementById('sessionPercentStat').textContent = `${pct}%`;
+            document.getElementById('sessionProgressBar').style.width = `${pct}%`;
+        }
+
+        function renderActiveDayWorkout() {
+            const dayObj = getActiveDay();
+            document.getElementById('activeDayBadge').textContent = `Día ${dayObj.dayNumber}`;
+            document.getElementById('activeDayTitle').textContent = dayObj.title;
+            document.getElementById('activeDayDesc').textContent = dayObj.subtitle
+                ? `${dayObj.subtitle}${dayObj.focus ? ' • ' + dayObj.focus : ''}` : (dayObj.focus || '');
+
+            const container = document.getElementById('exerciseListContainer');
+
+            container.innerHTML = dayObj.exercises.map((ex, exIdx) => {
+                const restSeconds = parseRestSeconds(ex.rest);
+                const metaBadges = [
+                    ex.reps ? `<span class="text-[10px] font-mono bg-gray-800/80 text-gray-300 border border-gray-700/70 px-2 py-0.5 rounded-md">Reps: ${escapeHtml(ex.reps)}</span>` : '',
+                    ex.rir ? `<span class="text-[10px] font-mono bg-amber-500/10 text-amber-300 border border-amber-500/20 px-2 py-0.5 rounded-md">RIR ${escapeHtml(ex.rir)}</span>` : '',
+                    ex.rest ? `<button onclick="startTimer(${restSeconds})" title="Iniciar descanso" class="text-[10px] font-mono bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-md hover:bg-emerald-500/20 transition-colors">⏱ ${escapeHtml(ex.rest)}</button>` : ''
+                ].filter(Boolean).join('');
+
+                let setRowsHtml = '';
+                for (let s = 1; s <= ex.sets; s++) {
+                    const logKey = `${activeDayId}_ex${exIdx}_set${s}`;
+                    const savedData = workoutLogs[logKey] || { weight: '', reps: '', done: false };
+                    setRowsHtml += `
+                        <div class="grid grid-cols-12 gap-2 items-center rounded-xl p-2 border transition-colors ${
+                            savedData.done ? 'bg-emerald-500/5 border-emerald-500/25' : 'bg-gray-900/60 border-gray-800/80'
+                        }">
+                            <div class="col-span-2 text-xs font-bold text-gray-400 flex items-center">
+                                <span class="w-6 h-6 rounded-md flex items-center justify-center text-[10px] font-mono ${
+                                    savedData.done ? 'bg-emerald-500/20 text-emerald-400' : 'bg-gray-800 text-gray-300'
+                                }">S${s}</span>
+                            </div>
+                            <div class="col-span-4">
+                                <div class="relative">
+                                    <input type="number" step="0.5" placeholder="0" value="${escapeHtml(savedData.weight)}"
+                                        onchange="saveSetData('${logKey}', this.value, null, null)"
+                                        class="w-full bg-darkbg border border-gray-800 rounded-lg pl-7 pr-2.5 py-1.5 text-xs text-right font-mono text-gray-100 focus:outline-none focus:border-emerald-500">
+                                    <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-[10px] text-gray-500">kg</span>
+                                </div>
+                            </div>
+                            <div class="col-span-3">
+                                <input type="text" placeholder="${escapeHtml(ex.reps || 'reps')}" value="${escapeHtml(savedData.reps)}"
+                                    onchange="saveSetData('${logKey}', null, this.value, null)"
+                                    class="w-full bg-darkbg border border-gray-800 rounded-lg px-2 py-1.5 text-xs text-center font-mono text-gray-100 focus:outline-none focus:border-emerald-500">
+                            </div>
+                            <div class="col-span-3 flex justify-end">
+                                <button onclick="toggleSetDone('${logKey}')"
+                                    class="w-full py-1.5 rounded-lg text-xs font-bold transition-all border ${
+                                        savedData.done ? 'bg-emerald-500 text-black border-emerald-400 shadow-sm shadow-emerald-900/40'
+                                                       : 'bg-gray-800 text-gray-400 border-gray-700 hover:bg-gray-700 hover:text-gray-200'
+                                    }">
+                                    ${savedData.done ? '✓ Hecho' : 'Marcar'}
+                                </button>
+                            </div>
+                        </div>`;
+                }
+
+                return `
+                    <div class="bg-cardbg border border-gray-800 rounded-2xl p-4 md:p-5 space-y-3 hover:border-gray-700 transition-all shadow-md">
+                        <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                            <div class="min-w-0 flex-1 space-y-2">
+                                <div class="flex items-center gap-2">
+                                    <span class="text-emerald-500 font-mono text-xs font-bold flex-shrink-0">#${exIdx + 1}</span>
+                                    <input value="${escapeHtml(ex.name)}" aria-label="Nombre del ejercicio"
+                                        onchange="updateExercise(${exIdx}, 'name', this.value)"
+                                        class="w-full bg-darkbg/90 border border-gray-800 rounded-lg px-2.5 py-1.5 text-sm md:text-base font-bold text-gray-100 focus:outline-none focus:border-emerald-500">
+                                </div>
+                                <div class="flex flex-wrap items-center gap-1.5 pl-6">
+                                    ${metaBadges}
+                                    ${ex.note ? `<span class="text-[11px] text-gray-500 italic ml-1">${escapeHtml(ex.note)}</span>` : ''}
+                                </div>
+                            </div>
+                            <div class="flex flex-wrap gap-1.5 self-end sm:self-auto flex-shrink-0">
+                                <button onclick="moveExercise(${exIdx}, -1)" ${exIdx === 0 ? 'disabled' : ''}
+                                    title="Subir ejercicio"
+                                    class="text-xs text-gray-300 bg-gray-800 border border-gray-700 px-2.5 py-1.5 rounded-lg hover:bg-gray-700 disabled:opacity-30 disabled:cursor-not-allowed">↑</button>
+                                <button onclick="moveExercise(${exIdx}, 1)" ${exIdx === dayObj.exercises.length - 1 ? 'disabled' : ''}
+                                    title="Bajar ejercicio"
+                                    class="text-xs text-gray-300 bg-gray-800 border border-gray-700 px-2.5 py-1.5 rounded-lg hover:bg-gray-700 disabled:opacity-30 disabled:cursor-not-allowed">↓</button>
+                                <button onclick="saveRoutineExerciseToLibrary(${exIdx})" title="Guardar en biblioteca"
+                                    class="text-xs text-emerald-400 bg-emerald-500/5 border border-emerald-500/20 px-2.5 py-1.5 rounded-lg hover:bg-emerald-500/15 transition-colors">
+                                    ★ Biblioteca
+                                </button>
+                                <button onclick="removeExercise(${exIdx})" title="Eliminar ejercicio"
+                                    class="text-xs text-red-400 hover:text-red-300 bg-red-500/5 border border-red-500/20 px-2.5 py-1.5 rounded-lg hover:bg-red-500/15 transition-colors">
+                                    Eliminar
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="flex items-center justify-between pt-1">
+                            <span class="text-[10px] text-gray-500 uppercase tracking-wider font-semibold">
+                                ${ex.sets} serie${ex.sets !== 1 ? 's' : ''}
+                            </span>
+                            <div class="flex gap-1.5">
+                                <button onclick="addSet(${exIdx})" class="text-xs font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-lg hover:bg-emerald-500/20 transition-colors">+ Serie</button>
+                                <button onclick="removeSet(${exIdx})" class="text-xs font-semibold text-gray-400 bg-gray-800 border border-gray-700 px-2.5 py-1 rounded-lg hover:bg-gray-700 transition-colors">− Serie</button>
+                            </div>
+                        </div>
+
+                        <div class="space-y-1.5">${setRowsHtml}</div>
+
+                        <div class="pt-2 border-t border-gray-800/70">
+                            <label class="block text-[10px] text-gray-500 uppercase tracking-wider font-semibold mb-1.5">Anotaciones del ejercicio</label>
+                            <textarea rows="2" placeholder="Sensaciones, técnica, ajustes para la próxima sesión..."
+                                onchange="saveExerciseNote('${activeDayId}_ex${exIdx}_note', this.value)"
+                                class="w-full bg-darkbg border border-gray-800 rounded-xl px-3 py-2 text-xs text-gray-200 placeholder-gray-600 focus:outline-none focus:border-emerald-500 resize-y">${escapeHtml(workoutLogs[`${activeDayId}_ex${exIdx}_note`] || '')}</textarea>
+                        </div>
+                    </div>`;
+            }).join('');
+
+            container.innerHTML += `
+                <button onclick="addExercise()"
+                    class="w-full border-2 border-dashed border-gray-700 hover:border-emerald-500/50 bg-cardbg/50 hover:bg-emerald-500/5 rounded-2xl py-4 text-sm font-bold text-emerald-400 transition-all">
+                    ＋ Añadir ejercicio
+                </button>`;
+
+            updateSessionStats();
+        }
+
+        function moveExercise(index, direction) {
+            const day = getActiveDay();
+            if (!day || !day.exercises[index]) return;
+            const newIndex = index + direction;
+            if (newIndex < 0 || newIndex >= day.exercises.length) return;
+
+            [day.exercises[index], day.exercises[newIndex]] = [day.exercises[newIndex], day.exercises[index]];
+
+            const oldLogs = { ...workoutLogs };
+            const prefixA = `${activeDayId}_ex${index}_`;
+            const prefixB = `${activeDayId}_ex${newIndex}_`;
+            Object.keys(oldLogs).forEach(key => {
+                if (key.startsWith(prefixA)) {
+                    const suffix = key.slice(prefixA.length);
+                    workoutLogs[`${activeDayId}_ex${newIndex}_${suffix}`] = oldLogs[key];
+                    delete workoutLogs[key];
+                } else if (key.startsWith(prefixB)) {
+                    const suffix = key.slice(prefixB.length);
+                    workoutLogs[`${activeDayId}_ex${index}_${suffix}`] = oldLogs[key];
+                    delete workoutLogs[key];
+                }
+            });
+
+            persistRoutine();
+            localStorage.setItem(LOGS_KEY, JSON.stringify(workoutLogs));
+            renderActiveDayWorkout();
+            showToast('Orden actualizado');
+        }
+
+        function updateExercise(index, field, value) {
+            const day = getActiveDay();
+            if (!day?.exercises[index]) return;
+            day.exercises[index][field] = value;
+            persistRoutine();
+            renderDayPills();
+            showToast('Ejercicio actualizado');
+        }
+
+        function addExercise() {
+            const day = getActiveDay();
+            if (!day) return;
+            day.exercises.push({
+                name: 'Nuevo ejercicio',
+                sets: 3,
+                reps: '8-12',
+                rir: '1-2',
+                rest: '90s',
+                note: ''
+            });
+            persistRoutine();
+            renderActiveDayWorkout();
+            showToast('Ejercicio añadido');
+        }
+
+        function removeExercise(index) {
+            const day = getActiveDay();
+            if (!day || !day.exercises[index]) return;
+            if (!confirm(`¿Eliminar "${day.exercises[index].name}" de este día?`)) return;
+            day.exercises.splice(index, 1);
+            persistRoutine();
+            renderActiveDayWorkout();
+            showToast('Ejercicio eliminado');
+        }
+
+        function addSet(exIdx) {
+            const day = getActiveDay();
+            if (!day?.exercises[exIdx]) return;
+            day.exercises[exIdx].sets = Math.max(1, Number(day.exercises[exIdx].sets || 0) + 1);
+            persistRoutine();
+            renderActiveDayWorkout();
+            showToast('Serie añadida');
+        }
+
+        function removeSet(exIdx) {
+            const day = getActiveDay();
+            if (!day?.exercises[exIdx]) return;
+            if (day.exercises[exIdx].sets <= 1) {
+                showToast('Un ejercicio debe tener al menos 1 serie');
+                return;
+            }
+            day.exercises[exIdx].sets--;
+            persistRoutine();
+            renderActiveDayWorkout();
+            showToast('Serie eliminada');
+        }
+
+        function saveSetData(logKey, weightVal, repsVal, doneVal) {
+            if (!workoutLogs[logKey]) workoutLogs[logKey] = { weight: '', reps: '', done: false };
+            if (weightVal !== null) workoutLogs[logKey].weight = weightVal;
+            if (repsVal !== null) workoutLogs[logKey].reps = repsVal;
+            if (doneVal !== null) workoutLogs[logKey].done = doneVal;
+            localStorage.setItem(LOGS_KEY, JSON.stringify(workoutLogs));
+            updateSessionStats();
+        }
+
+        function saveExerciseNote(noteKey, value) {
+            workoutLogs[noteKey] = value;
+            localStorage.setItem(LOGS_KEY, JSON.stringify(workoutLogs));
+            showToast('Anotación guardada');
+        }
+
+        function toggleSetDone(logKey) {
+            const current = workoutLogs[logKey]?.done || false;
+            saveSetData(logKey, null, null, !current);
+            renderActiveDayWorkout();
+            if (!current) showToast('Serie completada');
+        }
+
+        function resetCurrentDayData() {
+            const dayObj = getActiveDay();
+            if (!dayObj) return;
+            if (!confirm(`¿Borrar los registros de peso, repeticiones y completado del Día ${dayObj.dayNumber}?`)) return;
+            dayObj.exercises.forEach((ex, exIdx) => {
+                for (let s = 1; s <= ex.sets; s++) delete workoutLogs[`${activeDayId}_ex${exIdx}_set${s}`];
+                delete workoutLogs[`${activeDayId}_ex${exIdx}_note`];
+            });
+            localStorage.setItem(LOGS_KEY, JSON.stringify(workoutLogs));
+            renderActiveDayWorkout();
+            showToast('Registros del día reseteados');
+        }
+
+        function renderFullSchedule() {
+            const container = document.getElementById('fullScheduleGrid');
+            container.innerHTML = WORKOUT_PROGRAM.map(d => `
+                <div class="bg-cardbg border border-gray-800 rounded-2xl p-5 space-y-3 shadow-md">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-bold uppercase tracking-wider text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-full">Día ${d.dayNumber}</span>
+                        <span class="text-xs text-gray-500 font-medium">${d.exercises.length} ejercicios</span>
+                    </div>
+                    <div>
+                        <input value="${escapeHtml(d.title)}" onchange="updateDayTitle('${d.id}', this.value)"
+                            class="w-full bg-darkbg border border-gray-800 rounded-lg px-2.5 py-1.5 text-sm font-bold text-gray-100 focus:outline-none focus:border-emerald-500">
+                        <p class="text-xs text-gray-400 mt-1">${escapeHtml(d.subtitle || '')}</p>
+                    </div>
+                    <div class="space-y-1.5 pt-2 border-t border-gray-800/80 text-xs">
+                        ${d.exercises.map(e => `
+                            <div class="flex justify-between items-center text-gray-300 gap-2">
+                                <span class="truncate pr-2">${escapeHtml(e.name)}</span>
+                                <span class="font-mono text-gray-400 flex-shrink-0">${e.sets}×${escapeHtml(e.reps)}</span>
+                            </div>`).join('')}
+                    </div>
+                    <button onclick="selectDay('${d.id}'); switchTab('workout')"
+                        class="w-full mt-1 text-xs font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-xl py-2 hover:bg-emerald-500/20 transition-colors">
+                        Ir al Día ${d.dayNumber}
+                    </button>
+                </div>
+            `).join('');
+        }
+
+        function updateDayTitle(dayId, value) {
+            const day = WORKOUT_PROGRAM.find(d => d.id === dayId);
+            if (!day) return;
+            day.title = value.trim() || `Día ${day.dayNumber}`;
+            persistRoutine();
+            renderDayPills();
+            renderActiveDayWorkout();
+            showToast('Nombre actualizado');
+        }
+
+        function buildSessionSnapshot(dayObj) {
+            return {
+                id: Date.now(),
+                timestamp: new Date().toISOString(),
+                date: new Date().toLocaleString('es-ES', {
+                    day: '2-digit', month: '2-digit', year: 'numeric',
+                    hour: '2-digit', minute: '2-digit'
+                }),
+                dayNumber: dayObj.dayNumber,
+                title: dayObj.title,
+                subtitle: dayObj.subtitle,
+                exercises: dayObj.exercises.map((ex, exIdx) => {
+                    const sets = [];
+                    for (let s = 1; s <= ex.sets; s++) {
+                        const data = workoutLogs[`${activeDayId}_ex${exIdx}_set${s}`] || { weight: '', reps: '', done: false };
+                        sets.push({
+                            setNumber: s,
+                            weight: data.weight || '',
+                            reps: data.reps || '',
+                            done: !!data.done
+                        });
+                    }
+                    return {
+                        name: ex.name,
+                        targetReps: ex.reps,
+                        rir: ex.rir,
+                        rest: ex.rest,
+                        note: ex.note,
+                        sessionNote: workoutLogs[`${activeDayId}_ex${exIdx}_note`] || '',
+                        sets
+                    };
+                })
+            };
+        }
+
+        function markSessionCompleted() {
+            const dayObj = getActiveDay();
+            if (!dayObj) return;
+            const sessionEntry = buildSessionSnapshot(dayObj);
+            completedSessionsHistory.unshift(sessionEntry);
+            localStorage.setItem(HISTORY_KEY, JSON.stringify(completedSessionsHistory));
+            renderProgressStats();
+            showToast(`¡Día ${dayObj.dayNumber} guardado en el historial!`);
+        }
+
+        function renderSessionDetails(session) {
+            return `
+                <div class="mt-3 space-y-2.5 border-t border-gray-800 pt-3">
+                    ${session.exercises.map(ex => `
+                        <div class="bg-darkbg/80 border border-gray-800 rounded-xl p-3">
+                            <div class="flex justify-between gap-2 mb-2">
+                                <div class="font-semibold text-gray-200">${escapeHtml(ex.name)}</div>
+                                <div class="text-[10px] text-gray-500 font-mono">${escapeHtml(ex.targetReps || '')}</div>
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                                ${ex.sets.map(s => `
+                                    <div class="flex items-center justify-between bg-gray-900/70 rounded-lg px-2.5 py-2 text-[11px]">
+                                        <span class="text-gray-500 font-mono">S${s.setNumber}</span>
+                                        <span class="font-mono text-gray-200">${escapeHtml(s.weight || '—')} kg</span>
+                                        <span class="font-mono text-gray-300">${escapeHtml(s.reps || '—')} reps</span>
+                                        <span class="${s.done ? 'text-emerald-400' : 'text-gray-600'}">${s.done ? '✓' : '—'}</span>
+                                    </div>
+                                `).join('')}
+                            </div>
+                            ${ex.sessionNote ? `
+                                <div class="mt-2 pt-2 border-t border-gray-800/70 text-[11px] text-gray-300 whitespace-pre-wrap">
+                                    <span class="text-emerald-400 font-semibold">Nota:</span> ${escapeHtml(ex.sessionNote)}
+                                </div>` : ''}
+                        </div>
+                    `).join('')}
+                </div>`;
+        }
+
+        function toggleHistoryDetails(id) {
+            const el = document.getElementById(`history-details-${id}`);
+            if (el) el.classList.toggle('hidden');
+        }
+
+        function deleteHistoryEntry(id) {
+            if (!confirm('¿Eliminar esta sesión del historial?')) return;
+            completedSessionsHistory = completedSessionsHistory.filter(s => s.id !== id);
+            localStorage.setItem(HISTORY_KEY, JSON.stringify(completedSessionsHistory));
+            renderProgressStats();
+            showToast('Sesión eliminada');
+        }
+
+        function renderProgressStats() {
+            const histContainer = document.getElementById('historyLogContainer');
+            const subtitle = document.getElementById('historySummarySubtitle');
+            const query = (document.getElementById('historySearchInput')?.value || '').trim().toLowerCase();
+            const dayFilter = document.getElementById('historyDayFilter')?.value || 'all';
+
+            if (subtitle) {
+                subtitle.textContent = `${completedSessionsHistory.length} ${completedSessionsHistory.length === 1 ? 'sesión guardada' : 'sesiones guardadas'}`;
+            }
+
+            if (completedSessionsHistory.length === 0) {
+                histContainer.innerHTML = `<div class="text-gray-500 italic py-6 text-center">Aún no hay sesiones finalizadas. Haz clic en "Finalizar Sesión" al acabar.</div>`;
+                return;
+            }
+
+            const filtered = completedSessionsHistory.filter(s => {
+                if (dayFilter !== 'all' && String(s.dayNumber) !== dayFilter) return false;
+                if (!query) return true;
+                const matchTitle = `${s.title} dia ${s.dayNumber} ${s.date}`.toLowerCase().includes(query);
+                const matchEx = (s.exercises || []).some(ex => (ex.name || '').toLowerCase().includes(query) || (ex.sessionNote || '').toLowerCase().includes(query));
+                return matchTitle || matchEx;
+            });
+
+            if (filtered.length === 0) {
+                histContainer.innerHTML = `<div class="text-gray-500 italic py-6 text-center">No hay sesiones que coincidan con el filtro.</div>`;
+                return;
+            }
+
+            histContainer.innerHTML = filtered.map(s => {
+                const totalSets = (s.exercises || []).reduce((acc, ex) => acc + (ex.sets?.length || 0), 0);
+                const doneSets = (s.exercises || []).reduce((acc, ex) => acc + (ex.sets?.filter(x => x.done).length || 0), 0);
+                return `
+                    <div class="bg-gray-900/60 border border-gray-800 rounded-xl px-4 py-3">
+                        <div class="flex items-center justify-between gap-3">
+                            <div class="flex items-center space-x-3 min-w-0">
+                                <span class="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-400 flex items-center justify-center font-bold text-xs flex-shrink-0">D${s.dayNumber}</span>
+                                <div class="min-w-0">
+                                    <div class="font-bold text-gray-200 truncate">Día ${s.dayNumber}: ${escapeHtml(s.title)}</div>
+                                    <div class="text-[11px] text-gray-500">${escapeHtml(s.date)} · ${doneSets}/${totalSets} series</div>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-1.5 flex-shrink-0">
+                                <button onclick="toggleHistoryDetails(${s.id})" class="text-[10px] text-emerald-400 font-semibold bg-emerald-500/10 px-2.5 py-1.5 rounded-lg hover:bg-emerald-500/20 transition-colors">Ver sesión</button>
+                                <button onclick="deleteHistoryEntry(${s.id})" class="text-[10px] text-red-400 px-2 py-1.5 rounded-lg hover:bg-red-500/10 transition-colors">✕</button>
+                            </div>
+                        </div>
+                        <div id="history-details-${s.id}" class="hidden">${renderSessionDetails(s)}</div>
+                    </div>`;
+            }).join('');
+        }
+
+        function clearAllData() {
+            if (!confirm('¿Seguro que deseas borrar todos los registros de series y todo el historial? La rutina editable NO se borrará.')) return;
+            localStorage.removeItem(LOGS_KEY);
+            localStorage.removeItem(HISTORY_KEY);
+            workoutLogs = {};
+            completedSessionsHistory = [];
+            renderActiveDayWorkout();
+            renderProgressStats();
+            showToast('Registros e historial borrados');
+        }
+
+        function resetCurrentDayRoutine() {
+            const currentIndex = DEFAULT_WORKOUT_PROGRAM.findIndex(d => d.id === activeDayId);
+            if (currentIndex === -1) return;
+            const defaultDay = DEFAULT_WORKOUT_PROGRAM[currentIndex];
+            if (!confirm(`Esto restaurará el Día ${defaultDay.dayNumber} a su configuración original. El historial no se borrará. ¿Continuar?`)) return;
+
+            const routineIndex = WORKOUT_PROGRAM.findIndex(d => d.id === activeDayId);
+            if (routineIndex === -1) return;
+            WORKOUT_PROGRAM[routineIndex] = deepCopy(defaultDay);
+            persistRoutine();
+            renderDayPills();
+            renderActiveDayWorkout();
+            showToast(`Día ${defaultDay.dayNumber} restaurado`);
+        }
+
+        function resetRoutineToDefault() {
+            if (!confirm('Esto recuperará los 6 días de la rutina original. El historial no se borrará. ¿Continuar?')) return;
+            WORKOUT_PROGRAM = deepCopy(DEFAULT_WORKOUT_PROGRAM);
+            persistRoutine();
+            activeDayId = WORKOUT_PROGRAM[0].id;
+            renderDayPills();
+            renderActiveDayWorkout();
+            showToast('Rutina original restaurada');
+        }
+
+        /* =========================================================
+           COPIA DE SEGURIDAD (EXPORTAR / IMPORTAR JSON)
+           ========================================================= */
+        function exportBackupJSON() {
+            const payload = {
+                app: 'PPLx2 Custom Tracker',
+                version: 2,
+                exportedAt: new Date().toISOString(),
+                routine: WORKOUT_PROGRAM,
+                logs: workoutLogs,
+                history: completedSessionsHistory,
+                library: exerciseLibrary
+            };
+            const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            const dateStr = new Date().toISOString().slice(0, 10);
+            a.href = url;
+            a.download = `rutina_gym_backup_${dateStr}.json`;
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('Copia de seguridad descargada');
+        }
+
+        function triggerImportBackup() {
+            document.getElementById('importBackupInput')?.click();
+        }
+
+        function handleImportBackup(event) {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                try {
+                    const data = JSON.parse(e.target.result);
+                    if (!data || !Array.isArray(data.routine)) {
+                        showToast('El archivo JSON no es válido');
+                        return;
+                    }
+                    if (!confirm('Importar esta copia reemplazará tu rutina, registros, historial y biblioteca actuales. ¿Continuar?')) return;
+                    WORKOUT_PROGRAM = data.routine;
+                    workoutLogs = data.logs || {};
+                    completedSessionsHistory = Array.isArray(data.history) ? data.history : [];
+                    exerciseLibrary = Array.isArray(data.library) ? data.library : [];
+                    persistRoutine();
+                    localStorage.setItem(LOGS_KEY, JSON.stringify(workoutLogs));
+                    localStorage.setItem(HISTORY_KEY, JSON.stringify(completedSessionsHistory));
+                    persistExerciseLibrary();
+                    activeDayId = WORKOUT_PROGRAM[0]?.id || 'day-1';
+                    renderDayPills();
+                    renderActiveDayWorkout();
+                            renderProgressStats();
+                    renderExerciseLibrary();
+                    showToast('Copia de seguridad importada');
+                } catch (err) {
+                    showToast('Error al leer el archivo JSON');
+                } finally {
+                    event.target.value = '';
+                }
+            };
+            reader.readAsText(file);
+        }
+
+        /* =========================================================
+           BIBLIOTECA DE EJERCICIOS (con modal oscuro propio)
+           ========================================================= */
+        function persistExerciseLibrary() {
+            localStorage.setItem(LIBRARY_KEY, JSON.stringify(exerciseLibrary));
+        }
+
+        function addLibraryExercise() {
+            const nameInput = document.getElementById('libraryExerciseName');
+            const weightInput = document.getElementById('libraryExerciseWeight');
+            const daySelect = document.getElementById('libraryExerciseDay');
+            const name = nameInput.value.trim();
+            const weight = weightInput.value.trim();
+            const dayNumber = daySelect.value;
+
+            if (!name) {
+                showToast('Escribe el nombre del ejercicio');
+                nameInput.focus();
+                return;
+            }
+
+            const existing = exerciseLibrary.find(item => item.name.toLowerCase() === name.toLowerCase());
+            if (existing) {
+                existing.weight = weight;
+                existing.dayNumber = dayNumber;
+                existing.updatedAt = new Date().toISOString();
+                showToast('Ejercicio actualizado en la biblioteca');
+            } else {
+                exerciseLibrary.push({ id: Date.now(), name, weight, dayNumber, updatedAt: new Date().toISOString() });
+                showToast('Ejercicio guardado en la biblioteca');
+            }
+
+            nameInput.value = '';
+            weightInput.value = '';
+            daySelect.value = '';
+            persistExerciseLibrary();
+            renderExerciseLibrary();
+        }
+
+        function saveRoutineExerciseToLibrary(exerciseIndex) {
+            const day = getActiveDay();
+            const exercise = day?.exercises[exerciseIndex];
+            if (!exercise) return;
+
+            const existing = exerciseLibrary.find(item => item.name.toLowerCase() === exercise.name.toLowerCase());
+            if (existing) {
+                showToast('Ese ejercicio ya está en tu biblioteca');
+                switchTab('library');
+                return;
+            }
+
+            let referenceWeight = '';
+            for (let setNumber = exercise.sets; setNumber >= 1; setNumber--) {
+                const setData = workoutLogs[`${activeDayId}_ex${exerciseIndex}_set${setNumber}`];
+                if (setData && setData.weight !== '') {
+                    referenceWeight = setData.weight;
+                    break;
+                }
+            }
+
+            exerciseLibrary.push({
+                id: Date.now(),
+                name: exercise.name,
+                weight: referenceWeight,
+                dayNumber: String(day.dayNumber),
+                updatedAt: new Date().toISOString()
+            });
+            persistExerciseLibrary();
+            renderExerciseLibrary();
+            showToast('Ejercicio añadido a tu biblioteca');
+        }
+
+        function renderExerciseLibrary() {
+            const container = document.getElementById('exerciseLibraryContainer');
+            if (!container) return;
+
+            if (exerciseLibrary.length === 0) {
+                container.innerHTML = `
+                    <div class="sm:col-span-2 text-center text-sm text-gray-500 bg-cardbg border border-dashed border-gray-700 rounded-2xl p-8">
+                        Todavía no tienes ejercicios guardados. Añade uno arriba o pulsa «★ Biblioteca» desde un entrenamiento.
+                    </div>`;
+                return;
+            }
+
+            const query = (document.getElementById('librarySearchInput')?.value || '').trim().toLowerCase();
+            const dayFilter = document.getElementById('libraryDayFilter')?.value || 'all';
+
+            const filtered = exerciseLibrary.filter(item => {
+                const itemDay = item.dayNumber ? String(item.dayNumber) : '';
+                if (dayFilter === 'none' && itemDay !== '') return false;
+                if (dayFilter !== 'all' && dayFilter !== 'none' && itemDay !== dayFilter) return false;
+                if (!query) return true;
+                return (item.name || '').toLowerCase().includes(query);
+            });
+
+            if (filtered.length === 0) {
+                container.innerHTML = `
+                    <div class="sm:col-span-2 text-center text-sm text-gray-500 bg-cardbg border border-dashed border-gray-700 rounded-2xl p-8">
+                        No hay ejercicios que coincidan con el filtro.
+                    </div>`;
+                return;
+            }
+
+            container.innerHTML = filtered
+                .slice()
+                .sort((a, b) => a.name.localeCompare(b.name, 'es'))
+                .map(item => `
+                    <article class="bg-cardbg border border-gray-800 rounded-2xl p-4 flex items-center justify-between gap-3 shadow-md">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <div class="font-semibold text-sm text-gray-100 break-words">${escapeHtml(item.name)}</div>
+                                ${item.dayNumber ? `<span class="text-[10px] font-bold uppercase tracking-wider bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded-full">Día ${escapeHtml(item.dayNumber)}</span>` : ''}
+                            </div>
+                            <div class="text-[10px] text-gray-500 mt-1">Peso de referencia</div>
+                            <div class="text-xl font-black text-emerald-400 mt-0.5">
+                                ${item.weight !== '' ? `${escapeHtml(item.weight)} <span class="text-xs font-medium text-gray-400">kg</span>` : '<span class="text-sm font-medium text-gray-500">Sin indicar</span>'}
+                            </div>
+                        </div>
+                        <div class="flex flex-col gap-2 flex-shrink-0">
+                            <button onclick="openEditWeightModal(${item.id})" class="text-[11px] font-semibold text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-3 py-2 hover:bg-emerald-500/20 transition-colors">Editar peso</button>
+                            <button onclick="deleteLibraryExercise(${item.id})" class="text-[11px] text-red-400 bg-red-500/5 border border-red-500/20 rounded-lg px-3 py-2 hover:bg-red-500/15 transition-colors">Eliminar</button>
+                        </div>
+                    </article>
+                `).join('');
+        }
+
+        function openEditWeightModal(id) {
+            const item = exerciseLibrary.find(ex => ex.id === id);
+            if (!item) return;
+            editingLibraryId = id;
+            document.getElementById('editWeightModalName').textContent = item.name;
+            const input = document.getElementById('editWeightModalInput');
+            input.value = item.weight || '';
+            const modal = document.getElementById('editWeightModal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            setTimeout(() => input.focus(), 50);
+        }
+
+        function closeEditWeightModal() {
+            editingLibraryId = null;
+            const modal = document.getElementById('editWeightModal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function saveEditWeightModal() {
+            const item = exerciseLibrary.find(ex => ex.id === editingLibraryId);
+            if (!item) return closeEditWeightModal();
+            const val = document.getElementById('editWeightModalInput').value.trim();
+            if (val !== '' && (!Number.isFinite(Number(val)) || Number(val) < 0)) {
+                showToast('Introduce un peso válido');
+                return;
+            }
+            item.weight = val;
+            item.updatedAt = new Date().toISOString();
+            persistExerciseLibrary();
+            renderExerciseLibrary();
+            closeEditWeightModal();
+            showToast('Peso actualizado');
+        }
+
+        function deleteLibraryExercise(id) {
+            const item = exerciseLibrary.find(exercise => exercise.id === id);
+            if (!item || !confirm(`¿Eliminar "${item.name}" de la biblioteca?`)) return;
+            exerciseLibrary = exerciseLibrary.filter(exercise => exercise.id !== id);
+            persistExerciseLibrary();
+            renderExerciseLibrary();
+            showToast('Ejercicio eliminado de la biblioteca');
+        }
+
+        /* =========================================================
+           TEMPORIZADOR DE DESCANSO
+           ========================================================= */
+        function startTimer(seconds) {
+            timerSecondsLeft = seconds;
+            updateTimerUI();
+            const mobileBanner = document.getElementById('mobileTimerBanner');
+            mobileBanner.classList.remove('hidden');
+            mobileBanner.classList.add('flex');
+            if (timerInterval) clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                timerSecondsLeft--;
+                if (timerSecondsLeft <= 0) {
+                    clearInterval(timerInterval);
+                    timerSecondsLeft = 0;
+                    showToast('¡Tiempo de descanso finalizado!');
+                }
+                updateTimerUI();
+            }, 1000);
+        }
+
+        function resetTimer() {
+            clearInterval(timerInterval);
+            timerSecondsLeft = 0;
+            updateTimerUI();
+            const mobileBanner = document.getElementById('mobileTimerBanner');
+            mobileBanner.classList.add('hidden');
+            mobileBanner.classList.remove('flex');
+        }
+
+        function updateTimerUI() {
+            const m = Math.floor(timerSecondsLeft / 60).toString().padStart(2, '0');
+            const s = (timerSecondsLeft % 60).toString().padStart(2, '0');
+            const displayStr = `${m}:${s}`;
+            document.getElementById('timerDisplay').textContent = displayStr;
+            document.getElementById('mobileTimerDisplay').textContent = displayStr;
+        }
+
+        /* =========================================================
+           NOTIFICACIONES (TOAST)
+           ========================================================= */
+        function showToast(message) {
+            const container = document.getElementById('toastContainer');
+            const toast = document.createElement('div');
+            toast.className = 'toast-enter bg-cardbg border border-emerald-500/40 text-gray-100 text-xs font-semibold px-4 py-3 rounded-xl shadow-2xl flex items-center space-x-2';
+            toast.innerHTML = `<span class="text-emerald-400">●</span> <span>${escapeHtml(message)}</span>`;
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transform = 'translateY(6px)';
+                toast.style.transition = 'opacity 0.25s ease, transform 0.25s ease';
+                setTimeout(() => toast.remove(), 260);
+            }, 2800);
+        }
+    </script>
+
+</body>
+</html>
